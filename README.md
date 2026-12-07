@@ -24,11 +24,11 @@ Jalankan di PowerShell, satu per satu.
 **1. Ambil kodenya**
 
 ```powershell
-git clone https://github.com/darvaaph/trend-reaksi-tiktok.git
+git clone https://github.com/aliffikri21/reaksi-tiktok.git
 ```
 
 ```powershell
-cd trend-reaksi-tiktok
+cd reaksi-tiktok
 ```
 
 **2. Buat virtual environment dan pasang library** (cukup sekali)
