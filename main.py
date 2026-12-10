@@ -3,6 +3,7 @@
 Keys: 1-8 trigger effects, d debug, s segmentation on/off, r record, q / ESC quit.
 """
 import argparse
+import ctypes
 import os
 import threading
 import time
@@ -119,6 +120,54 @@ class Recorder:
         return self.path
 
 
+class MusicPlayer:
+    """Plays an MP3 file via Windows MCI without extra dependencies."""
+
+    def __init__(self, path="lagu.mp3", alias="bgm"):
+        self.alias = alias
+        self.available = os.name == "nt" and os.path.isfile(path)
+        self._mci = ctypes.windll.winmm.mciSendStringW if self.available else None
+        self._playing = False
+        self._last_check = 0.0
+        if self.available:
+            full = os.path.abspath(path)
+            if self._send(f'open "{full}" type mpegvideo alias {self.alias}') != 0:
+                self.available = False
+
+    def _send(self, cmd):
+        return self._mci(cmd, None, 0, 0) if self._mci else -1
+
+    def is_playing(self):
+        if not self.available:
+            return False
+        now = time.perf_counter()
+        if now - self._last_check >= 0.25:
+            buf = ctypes.create_unicode_buffer(32)
+            ok = self._mci(f"status {self.alias} mode", buf, 32, 0) == 0
+            self._playing = ok and buf.value.lower() == "playing"
+            self._last_check = now
+        return self._playing
+
+    def toggle(self):
+        if not self.available:
+            return False
+        self._last_check = 0.0
+        if self.is_playing():
+            self._send(f"stop {self.alias}")
+            self._playing = False
+        else:
+            self._send(f"play {self.alias} from 0")
+            self._playing = True
+        self._last_check = time.perf_counter()
+        return self._playing
+
+    def close(self):
+        if self.available:
+            self._send(f"close {self.alias}")
+            self.available = False
+            self._playing = False
+
+
 def pill(img, text, org, scale=0.55, color=(255, 255, 255), bg=(0, 0, 0), alpha=0.45):
     (tw, th), base = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, scale, 1)
     x, y = org
@@ -129,9 +178,14 @@ def pill(img, text, org, scale=0.55, color=(255, 255, 255), bg=(0, 0, 0), alpha=
     return y1
 
 
-def draw_hud(img, fps, seg_on, seg_available, debug, recording, active, mask_small):
+def draw_hud(img, fps, seg_on, seg_available, debug, recording, active, mask_small,
+             music_available=False, music_playing=False):
     h, w = img.shape[:2]
     y = 28
+    if music_available:
+        msg = "Musik ON (tekan M untuk stop)" if music_playing else "Tekan M untuk putar musik"
+        col = (140, 255, 160) if music_playing else (255, 255, 255)
+        y = pill(img, msg, (14, y), color=col) + 22
     if seg_available and not seg_on:
         # Without segmentation, "behind the body" effects cover the person: make that obvious.
         y = pill(img, "Segmentasi OFF - efek tidak di belakang badan (tekan S)", (14, y),
@@ -268,6 +322,7 @@ def main():
     comp = Compositor(w, h)
     debug = False
     recorder = None
+    music = MusicPlayer("lagu.mp3")
     fps = 0.0
     target_dt = 1.0 / args.fps
     last = time.perf_counter()
@@ -325,7 +380,7 @@ def main():
                 recorder.write(out)
             view = out.copy()
             draw_hud(view, fps, seg_on, segmenter is not None, debug, recorder is not None, active,
-                     mask_small if debug else None)
+                     mask_small if debug else None, music.available, music.is_playing())
             if tracker:
                 for key, frac, pos in trig.progress(tick):
                     draw_progress(view, fx.effects[key].name, frac, pos[0] if args.people > 1 else w / 2)
@@ -345,6 +400,12 @@ def main():
             elif key == ord("s") and segmenter is not None:
                 seg_on = percept.seg_on = not seg_on
                 print(f"[key] segmentation {'ON' if seg_on else 'OFF'}", flush=True)
+            elif key in (ord("m"), ord("M")):
+                if music.available:
+                    playing = music.toggle()
+                    print(f"[music] {'playing' if playing else 'stopped'} lagu.mp3", flush=True)
+                else:
+                    print("[music] lagu.mp3 tidak ditemukan", flush=True)
             elif key == ord("r"):
                 if recorder:
                     print(f"[record] saved {recorder.close()}")
@@ -355,6 +416,7 @@ def main():
             if cv2.getWindowProperty(WINDOW, cv2.WND_PROP_VISIBLE) < 1:
                 break
     finally:
+        music.close()
         if recorder:
             print(f"[record] saved {recorder.close()}")
         percept.close()
